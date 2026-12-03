@@ -2,23 +2,24 @@
 
 A macOS menu bar app for people who use more than one account in the Claude desktop app's Code tab.
 
-The desktop app keeps a separate session list and sidebar for each account. When you switch account,
-the sessions you started on the other account are not there, and neither are your sidebar sections.
-The conversations themselves live in `~/.claude/projects`, which every account on the Mac shares,
-so only the app's small session records and sidebar settings need copying. ClaudeSync copies them.
+The desktop app keeps a separate session list for each account. When you switch account, the sessions
+you started on the other account are not there. The conversations themselves live in `~/.claude/projects`,
+which every account on the Mac shares, so only the app's small session records need copying. ClaudeSync
+copies them.
 
 ![ClaudeSync app icon and menu bar glyph](docs/icon-preview.png)
 
 | When | What ClaudeSync does |
 |---|---|
-| Claude quits (Cmd+Q, logging out, restarting the Mac) | Syncs sessions and sidebar sections to every account |
+| Claude quits (Cmd+Q, logging out, restarting the Mac) | Syncs sessions to every account |
 | You choose **Switch Account** in its menu | Quits Claude, syncs, then opens Claude again so you can pick the other account |
 | ClaudeSync starts | Syncs once, if Claude is closed |
 
 A sync:
 
 * gives every account the sessions it is missing, and the newest version of the ones it has;
-* copies the sidebar sections, in the order you arranged them, from the account you used last;
+* gives a brand-new account (one with no sidebar yet) a copy of the sidebar sections of the account
+  used last (see [Sidebar sections](#sidebar-sections));
 * never copies a session you deleted in any account;
 * never deletes anything, and backs up every file before changing it.
 
@@ -47,7 +48,6 @@ and quit Claude. The app only creates an account's files after that.
 | Menu line | What it does |
 |---|---|
 | Claude is open / closed | Which account Claude is using, or used last |
-| Last sync | When the last sync ran and what it changed |
 | **Switch Account (sync and reopen Claude)** | Quits Claude, syncs, opens Claude again. Then choose the account in Claude. |
 | Open at login | Ticked from the start. Untick it to stop ClaudeSync opening at login. |
 | Quit ClaudeSync | Closes ClaudeSync. Nothing syncs until you open it again or log in again. |
@@ -71,13 +71,19 @@ The id of the account Claude used last is `lastKnownAccountUuid` in
 `~/Library/Application Support/Claude/config.json`. This file stays on your Mac and is not part of the
 repository.
 
-## Sections for project folders
+## Sidebar sections
 
-If you keep project folders named like `~/ClaudeOS/01_Admin`, `~/ClaudeOS/02_Research` (a number, an
-underscore, a name), ClaudeSync makes sure each has a sidebar section with the same name, and files a new
-session started inside one of these folders into its section unless you have filed it yourself. To remove
-such a section for good, rename or remove its folder first. Without a `~/ClaudeOS` folder this step does
-nothing.
+Claude keeps each account's sidebar sections, and which session is filed where, in its own storage
+(Chromium Local Storage). `claude_desktop_config.json` only mirrors them, and Claude rewrites that copy
+when it starts. So sections written from outside are dropped for any account Claude already knows, and
+ClaudeSync does not try. What works:
+
+* **Create sections inside Claude, once per account.** Make them by hand in the sidebar, or ask Claude in
+  a Code session to create them with its sidebar tools while that account is signed in. Sections made
+  this way stay.
+* A brand-new account, one Claude has not shown a sidebar for yet, usually starts with the copy that
+  ClaudeSync writes the next time Claude quits. Check it, and add any section that is missing.
+* Claude adds a new section at the end of the list. Drag it to where you want it.
 
 ## How it works
 
@@ -91,11 +97,11 @@ nothing.
 The app's data it reads and writes, all under `~/Library/Application Support/Claude/`:
 
 * `claude-code-sessions/<account>/<organisation>/local_*.json`: one small record per session;
-* `claude_desktop_config.json`: the sidebar layout, under `preferences.epitaxyPrefs`;
+* `claude_desktop_config.json`: a mirror of the sidebar layout, under `preferences.epitaxyPrefs`,
+  written only for a brand-new account and only while Claude is closed;
 * `config.json`: read only, for the account used last.
 
-Sidebar sections are only copied while Claude is closed, because Claude rewrites its settings file while
-it is open. Backups go to `session-sync-backups/<date-time>/` in the same folder. To undo a sync, quit
+Backups go to `session-sync-backups/<date-time>/` in the same folder. To undo a sync, quit
 Claude and copy the files from a backup folder back to the same place.
 
 ## Uninstall

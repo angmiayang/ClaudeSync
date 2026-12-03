@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep Claude desktop (Code tab) sessions and sidebar sections the same on every account on this Mac.
+"""Keep Claude desktop (Code tab) sessions the same on every account on this Mac.
 
 The desktop app keeps a separate session list and sidebar layout per account:
   sessions: ~/Library/Application Support/Claude/claude-code-sessions/<account>/<id>/local_*.json
@@ -19,33 +19,27 @@ Rules:
   * Sessions: each account gets the sessions it is missing and the newest version of
     the ones it has. While Claude is open, the account you are signed in to only
     receives missing sessions, because the app is using its records.
-  * Sidebar sections (01_AdminOS etc.) are copied from the account you used last to
-    the other accounts, so they look the same. This step only runs when Claude is quit,
-    because the app rewrites that settings file while it is open.
   * A session you deleted in any account is not copied anywhere else.
-  * Sections keep the order you arranged them in (drag them in the sidebar).
-  * Every folder named like ~/ClaudeOS/<NN_Name>/ always has a section called <NN_Name>.
-    If one goes missing (or you add a new folder), it is created again next to its
-    number neighbours. To remove a section for good, rename or remove its folder first.
-  * A session started inside ~/ClaudeOS/<NN_Name>/ is filed into the section <NN_Name>,
-    unless you have already filed it somewhere yourself.
+  * Sidebar sections: Claude keeps each account's sections, and which session is filed
+    where, in its own storage (Local Storage keys LSS-persisted.dframe-code-sections and
+    LSS-persisted.dframe-group-scopes). The settings file is only a mirror that Claude
+    rewrites when it starts, so sections cannot be added from outside. Create sections
+    inside Claude, once per account; they then stay. This script only gives a brand-new
+    account (one with no sidebar yet) the sidebar of the account used last, when Claude
+    is quit.
 """
 import argparse
 import json
-import re
 import shutil
 import subprocess
 import sys
 import time
-import uuid
 from pathlib import Path
 
 APP = Path.home() / "Library" / "Application Support" / "Claude"
 ROOT = APP / "claude-code-sessions"
 CONFIG = APP / "claude_desktop_config.json"
 BACKUPS = APP / "session-sync-backups"
-CLAUDEOS = Path.home() / "ClaudeOS"
-NUMBERED = re.compile(r"^(\d+)_")
 SIDEBAR_KEYS = ("dframe-code-sections", "dframe-group-scopes")
 
 
@@ -111,88 +105,6 @@ def sync_sessions(folders, active, running, dry, backup_dir):
     return added, updated
 
 
-def ensure_sections(prefs, scope):
-    """Make sure every ~/ClaudeOS/<NN_Name> folder has a section called <NN_Name>.
-    A missing section is inserted after the nearest lower-numbered section, so the
-    order you arranged stays as it is."""
-    entry = prefs.get("dframe-code-sections", {}).get(scope)
-    if not CLAUDEOS.is_dir() or not entry or not entry.get("sections"):
-        return 0
-    secs = sorted(entry["sections"], key=lambda s: s.get("order", 0))
-    have = {s.get("name") for s in secs if s.get("kind") == "manual"}
-    wanted = sorted((d.name for d in CLAUDEOS.iterdir() if d.is_dir() and NUMBERED.match(d.name)),
-                    key=lambda n: int(NUMBERED.match(n).group(1)))
-    template = next((s for s in reversed(secs) if s.get("kind") == "manual"), {})
-    added = 0
-    for name in wanted:
-        if name in have:
-            continue
-        num = int(NUMBERED.match(name).group(1))
-        pos = None
-        for i, s in enumerate(secs):
-            m = s.get("kind") == "manual" and NUMBERED.match(s.get("name") or "")
-            if m and int(m.group(1)) < num:
-                pos = i + 1
-        if pos is None:  # nothing lower: put it before the first section of yours, else before Recents
-            pos = next((i for i, s in enumerate(secs) if s.get("kind") == "manual"),
-                       next((i for i, s in enumerate(secs) if s.get("kind") == "sessions"), len(secs)))
-        secs.insert(pos, {
-            "id": f"cg-{uuid.uuid4()}", "kind": "manual", "v": 2, "name": name, "members": [],
-            "sortBy": template.get("sortBy", "recency"), "ascending": template.get("ascending", False),
-            "show": json.loads(json.dumps(template.get("show") or
-                                          {"metadata": False, "emptyGroups": False, "sideChats": False, "slack": True})),
-            "collapsed": False, "shown": True})
-        have.add(name)
-        print(f"[{scope[:8]}] sidebar: section {name} was missing; created it again")
-        added += 1
-    if added:
-        for i, s in enumerate(secs):
-            s["order"] = i
-        entry["sections"] = secs
-    return added
-
-
-def auto_file(prefs, scope, folders):
-    """File sessions started inside ~/ClaudeOS/<NN_Name>/ into the section called <NN_Name>.
-    Sessions you have already filed (or moved) yourself are left alone, as are archived
-    sessions and sessions nested under another session. A session whose section was
-    deleted is filed again."""
-    by_name = {s.get("name"): s.get("id") for s in manual_sections(prefs, scope)}
-    section_ids = set(by_name.values())
-    gs = prefs.setdefault("dframe-group-scopes", {}).setdefault(
-        scope, {"groups": [], "assignments": {}, "order": {}})
-    assignments = gs.setdefault("assignments", {})
-    groups = gs.setdefault("groups", [])
-    deleted = {p.name[len("deleted_"):] for f in folders for p in f.glob("deleted_*")}
-    seen, filed = set(), 0
-    for f in folders:
-        for rec in f.glob("local_*.json"):
-            sid = rec.name[len("local_"):-len(".json")]
-            if sid in seen or sid in deleted:
-                continue
-            seen.add(sid)
-            try:
-                d = json.loads(rec.read_text())
-            except Exception:
-                continue
-            if d.get("isArchived") or d.get("spawnedFrom") or d.get("forkedFromSessionId"):
-                continue
-            try:
-                rel = Path(d.get("cwd") or d.get("originCwd") or "").relative_to(CLAUDEOS)
-            except ValueError:
-                continue
-            section_id = by_name.get(rel.parts[0]) if rel.parts else None
-            key = "code:" + d.get("sessionId", "local_" + sid)
-            if not section_id or assignments.get(key) in section_ids:
-                continue
-            assignments[key] = section_id
-            if not any(g.get("id") == section_id for g in groups):
-                groups.append({"id": section_id, "name": rel.parts[0], "mode": "code"})
-            print(f"[{scope[:8]}] sidebar: file \"{d.get('title') or sid}\" under {rel.parts[0]}")
-            filed += 1
-    return filed
-
-
 def manual_sections(prefs, scope):
     secs = prefs.get("dframe-code-sections", {}).get(scope, {}).get("sections", [])
     return [s for s in secs if s.get("kind") == "manual"]
@@ -221,19 +133,17 @@ def sync_sidebar(folders, active, dry, backup_dir):
     if not source:
         print("Sidebar: no account has sections yet; skipped.")
         return 0
-    print(f"Sidebar: using the layout from {source[:8]}")
-
-    # The section order is copied exactly as you arranged it in the sidebar.
-    changed = ensure_sections(prefs, source)
-    changed += auto_file(prefs, source, folders)
+    # Only a brand-new account (no sidebar yet) gets a copy. Claude keeps the sidebar of an
+    # account it already knows in its own storage and would overwrite a copy anyway.
+    changed = 0
     for target in scopes:
-        if target == source:
+        if target == source or prefs.get("dframe-code-sections", {}).get(target):
             continue
+        print(f"[{target[:8]}] new account: starting its sidebar from {source[:8]}")
         for key in SIDEBAR_KEYS:
             src_val = prefs.get(key, {}).get(source)
             if src_val is None or prefs.get(key, {}).get(target) == src_val:
                 continue
-            print(f"[{target[:8]}] sidebar: copy {key} from {source[:8]}")
             prefs.setdefault(key, {})[target] = json.loads(json.dumps(src_val))
             changed += 1
 
@@ -270,7 +180,7 @@ def main() -> int:
 
     added, updated = sync_sessions(folders, active, running, args.dry_run, backup_dir)
     if running:
-        print("Sidebar sections: skipped because Claude is open. They are copied the next time Claude quits.")
+        print("Sidebar: skipped because Claude is open. A new account gets its sidebar the next time Claude quits.")
         sidebar = 0
     else:
         sidebar = sync_sidebar(folders, active, args.dry_run, backup_dir)

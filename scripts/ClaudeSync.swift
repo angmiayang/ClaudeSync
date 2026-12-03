@@ -1,5 +1,5 @@
-// ClaudeSync: a menu bar app that keeps Claude's sessions and sidebar sections the same on every
-// account on this Mac. It runs ~/.claude/scripts/sync_claude_sessions.py:
+// ClaudeSync: a menu bar app that keeps Claude's sessions the same on every account on this Mac,
+// and starts a brand-new account with your sidebar sections. It runs ~/.claude/scripts/sync_claude_sessions.py:
 //   * every time Claude quits (Cmd+Q, Switch Account, logging out of the Mac, restarting),
 //   * when you choose Switch Account (it quits Claude, syncs, then reopens Claude),
 //   * and once when ClaudeSync starts.
@@ -70,9 +70,8 @@ func summary(_ output: String) -> String {
     var parts: [String] = []
     if n[0] > 0 { parts.append("\(n[0]) sessions added") }
     if n[1] > 0 { parts.append("\(n[1]) sessions updated") }
-    if n[2] > 0 { parts.append("sidebar updated") }
+    if n[2] > 0 { parts.append("new account set up") }
     var s = parts.isEmpty ? "everything already matched" : parts.joined(separator: ", ")
-    if output.contains("Sidebar sections: skipped") { s += "; sections sync when Claude closes" }
     return s
 }
 
@@ -152,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         note(menu, claude() != nil ? "Claude is open: \(accountLabel())" : "Claude is closed. Last used: \(accountLabel())")
-        note(menu, syncing ? "Syncing now..." : "Last sync: \(lastResult)")
+        if syncing { note(menu, "Syncing now...") }
         menu.addItem(.separator())
         item(menu, "Switch Account (sync and reopen Claude)", #selector(switchAccount),
              enabled: !syncing && !reopenAfterQuit)
