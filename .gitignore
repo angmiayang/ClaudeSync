@@ -1,0 +1,5 @@
+# Your own account names and ids stay on your Mac.
+claudesync_accounts.json
+*.bak-*
+build/
+.DS_Store
