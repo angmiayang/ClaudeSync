@@ -3,3 +3,7 @@ claudesync_accounts.json
 *.bak-*
 build/
 .DS_Store
+# Made on your Mac by the sidebar filing copy.
+sidebar_local_layout.json
+sidebar_section_ids.json
+sidebar_backups/

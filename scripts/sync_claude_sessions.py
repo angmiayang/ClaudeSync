@@ -20,11 +20,13 @@ Rules:
     the ones it has. While Claude is open, the account you are signed in to only
     receives missing sessions, because the app is using its records.
   * A session you deleted in any account is not copied anywhere else.
-  * Sidebar sections: Claude keeps each account's sections, and which session is filed
-    where, in its own storage (Local Storage keys LSS-persisted.dframe-code-sections and
-    LSS-persisted.dframe-group-scopes). The settings file is only a mirror that Claude
-    rewrites when it starts, so sections cannot be added from outside. Create sections
-    inside Claude, once per account; they then stay. This script only gives a brand-new
+  * Sidebar filing (which of this Mac's sessions is in which section, and their dragged
+    order): copied from the account signed in when Claude quit to every other account, by
+    sidebar_local_sync.py, before the sessions are synced. Claude keeps this part only on
+    this Mac and reads it again at every start.
+  * Sidebar sections: each account's section list lives in its cloud copy, and Claude
+    replaces anything written to it from outside. Create sections once per account inside
+    Claude (by hand, or by asking Claude to use its sidebar tools); they then stay. This script only gives a brand-new
     account (one with no sidebar yet) the sidebar of the account used last, when Claude
     is quit.
 """
@@ -178,6 +180,17 @@ def main() -> int:
     running = claude_is_running()
     backup_dir = BACKUPS / time.strftime("%Y%m%d-%H%M%S")
 
+    # The sidebar filing goes first: it must see only the sessions the account used last really
+    # had, before the session sync copies the other accounts' sessions into it.
+    filing = 0
+    if not running:
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import sidebar_local_sync
+            filing = sidebar_local_sync.run(active, dry=args.dry_run, backup_dir=backup_dir)
+        except Exception as e:
+            print(f"Sidebar filing: failed ({e!r}); the sessions are still synced.")
+
     added, updated = sync_sessions(folders, active, running, args.dry_run, backup_dir)
     if running:
         print("Sidebar: skipped because Claude is open. A new account gets its sidebar the next time Claude quits.")
@@ -188,7 +201,8 @@ def main() -> int:
     if args.dry_run:
         print("Dry run only. Nothing was changed.")
     else:
-        print(f"Done: {added} sessions added, {updated} updated, {sidebar} sidebar settings copied."
+        print(f"Done: {added} sessions added, {updated} updated, {sidebar} sidebar settings copied, "
+              f"{filing} accounts got the sidebar filing."
               + (f" Backups in {backup_dir}" if backup_dir.exists() else ""))
     return 0
 

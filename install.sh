@@ -12,7 +12,7 @@ DEST="$HOME/.claude/scripts"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$DEST"
 
-for f in sync_claude_sessions.py ClaudeSync.swift ClaudeSyncIcon.swift build_claudesync.sh; do
+for f in sync_claude_sessions.py sidebar_local_sync.py ClaudeSync.swift ClaudeSyncIcon.swift build_claudesync.sh; do
   if [ -e "$DEST/$f" ] && ! cmp -s "scripts/$f" "$DEST/$f"; then
     cp -p "$DEST/$f" "$DEST/$f.bak-$STAMP"
     echo "Kept your previous $f as $f.bak-$STAMP"

@@ -3,8 +3,12 @@
 //   * every time Claude quits (Cmd+Q, Switch Account, logging out of the Mac, restarting),
 //   * when you choose Switch Account (it quits Claude, syncs, then reopens Claude),
 //   * and once when ClaudeSync starts.
-// Menu: Switch Account, Open at login (a normal macOS login item, the same as TeamsAwake; it is
-// ticked the first time ClaudeSync runs), Quit ClaudeSync.
+// Sidebar (version 3.3): each sync first runs sidebar_local_sync.py, which copies where this Mac's
+// sessions are filed in the sidebar from the account used last to every other account. Nothing to
+// press: it happens every time Claude quits. The section list itself stays in each account's cloud
+// copy; create the sections once per account inside Claude.
+// Menu: when the sidebar filing was last saved, Last sync, Switch Account, Open at login (a normal
+// macOS login item, the same as TeamsAwake; it is ticked the first time ClaudeSync runs), Quit ClaudeSync.
 // Menu bar glyph: SF Symbol rectangle.2.swap (two windows swapping) at 17 pt, TeamsAwake's size.
 // Log: ~/Library/Logs/claude-sync.log
 // Account names shown in the menu: ~/.claude/scripts/claudesync_accounts.json
@@ -25,6 +29,32 @@ let logFile = env["CLAUDE_SYNC_TEST_LOG"].map { URL(fileURLWithPath: $0) }
     ?? home.appendingPathComponent("Library/Logs/claude-sync.log")
 let iconPointSize: CGFloat = 17   // TeamsAwake's default ("Larger")
 let quitTimeout = 30.0
+// Written by sidebar_local_sync.py (run by the sync script) each time Claude quits.
+let localLayout = env["CLAUDE_SYNC_TEST_LAYOUT"].map { URL(fileURLWithPath: $0) }
+    ?? home.appendingPathComponent(".claude/scripts/sidebar_local_layout.json")
+
+/// The account Claude's window is on now.
+func windowAccount() -> String? {
+    guard let data = try? Data(contentsOf: appConfig),
+          let cfg = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    return cfg["lastKnownAccountUuid"] as? String
+}
+
+/// The last sidebar filing saved at a quit: (account it came from, time).
+func lastFilingCopy() -> (String, Date)? {
+    guard let data = try? Data(contentsOf: localLayout),
+          let m = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let acct = m["account"] as? String,
+          let epoch = m["saved_epoch"] as? Double else { return nil }
+    return (acct, Date(timeIntervalSince1970: epoch))
+}
+
+func labelFor(_ uuid: String) -> String {
+    if let d = try? Data(contentsOf: labelsFile),
+       let labels = try? JSONSerialization.jsonObject(with: d) as? [String: String],
+       let label = labels[uuid] { return label }
+    return "account \(uuid.prefix(8))"
+}
 
 func notify(_ title: String, _ text: String) {
     let p = Process()
@@ -71,19 +101,15 @@ func summary(_ output: String) -> String {
     if n[0] > 0 { parts.append("\(n[0]) sessions added") }
     if n[1] > 0 { parts.append("\(n[1]) sessions updated") }
     if n[2] > 0 { parts.append("new account set up") }
+    if n.count >= 4 && n[3] > 0 { parts.append("sidebar filing copied to \(n[3]) account\(n[3] == 1 ? "" : "s")") }
     var s = parts.isEmpty ? "everything already matched" : parts.joined(separator: ", ")
     return s
 }
 
 /// The account Claude used last, by the name given in claudesync_accounts.json.
 func accountLabel() -> String {
-    guard let data = try? Data(contentsOf: appConfig),
-          let cfg = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let uuid = cfg["lastKnownAccountUuid"] as? String else { return "unknown account" }
-    if let d = try? Data(contentsOf: labelsFile),
-       let labels = try? JSONSerialization.jsonObject(with: d) as? [String: String],
-       let label = labels[uuid] { return label }
-    return "account \(uuid.prefix(8))"
+    guard let uuid = windowAccount() else { return "unknown account" }
+    return labelFor(uuid)
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -151,10 +177,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         note(menu, claude() != nil ? "Claude is open: \(accountLabel())" : "Claude is closed. Last used: \(accountLabel())")
+        if let (acct, when) = lastFilingCopy() {
+            let time = DateFormatter.localizedString(from: when, dateStyle: .short, timeStyle: .short)
+            note(menu, "Sidebar filing saved from \(labelFor(acct)), \(time)")
+        }
+        note(menu, "Last sync: \(lastResult)")
         if syncing { note(menu, "Syncing now...") }
+        let busy = syncing || reopenAfterQuit
         menu.addItem(.separator())
-        item(menu, "Switch Account (sync and reopen Claude)", #selector(switchAccount),
-             enabled: !syncing && !reopenAfterQuit)
+        item(menu, "Switch Account (quit, sync sessions and sidebar, reopen Claude)", #selector(switchAccount),
+             enabled: !busy)
         menu.addItem(.separator())
         let login = NSMenuItem(title: "Open at login", action: #selector(toggleLoginItem), keyEquivalent: "")
         login.target = self
@@ -196,7 +228,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Actions
 
+    /// Switch Account: quit Claude; when it has quit, the sync copies the sessions and the sidebar
+    /// filing to every account, then Claude reopens so you can sign in to another account.
     @objc func switchAccount() {
+        quitAndSwitch()
+    }
+
+    /// Quits Claude (the same as Cmd+Q); appDidQuit then syncs and reopens it.
+    private func quitAndSwitch() {
         guard let app = claude() else { sync("Switch Account") { self.openClaude() }; return }
         reopenAfterQuit = true
         app.terminate()  // the same as Cmd+Q
